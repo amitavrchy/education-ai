@@ -348,6 +348,9 @@ class FlashcardRequest(BaseModel):
     passages: list[Passage] = Field(default_factory=list, max_length=8)
     count: int = Field(default=10, ge=3, le=30)
     language: Language = "bn"
+    source_text: str | None = Field(
+        default=None, max_length=30_000, description="A note or conversation to make cards from"
+    )
 
 
 class Card(Strict):
@@ -443,5 +446,223 @@ class SpeechRequest(BaseModel):
 class SpeechResult(BaseModel):
     media_type: str
     data: str = Field(description="Base64 audio bytes")
+    simulated: bool
+    model: str
+
+
+# ── Documents (book/PDF ingestion, uploads) ───────────────────────────────
+
+DocumentType = Literal[
+    "application/pdf",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "text/plain",
+    "text/markdown",
+    "text/csv",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+]
+
+
+class ExtractRequest(BaseModel):
+    media_type: DocumentType
+    data: str = Field(description="Base64 file bytes", max_length=80_000_000)
+    start_page: int = Field(default=1, ge=1, description="PDF: first page of this batch (1-based)")
+    max_pages: int = Field(default=6, ge=1, le=20, description="PDF: pages per batch")
+    page_offset: int = Field(default=0, ge=0, description="Added to page numbers (a batch cut from a larger PDF)")
+    language: Language = "bn"
+
+
+class PageText(Strict):
+    page: int
+    heading: str
+    text: str
+
+
+class ChapterStart(Strict):
+    title: str
+    page: int
+
+
+class ExtractOutput(Strict):
+    pages: list[PageText]
+    chapters: list[ChapterStart]
+
+
+class ExtractResult(BaseModel):
+    page_count: int
+    start_page: int
+    end_page: int
+    pages: list[PageText]
+    chapters: list[ChapterStart]
+    failed_pages: list[int]
+    method: Literal["vision", "text"]
+    simulated: bool
+    model: str
+
+
+class ChapterRef(BaseModel):
+    id: str = Field(max_length=160)
+    title: str = Field(max_length=300)
+
+
+class QuestionExtractRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=60_000)
+    subject: str = Field(default="", max_length=200)
+    chapters: list[ChapterRef] = Field(default_factory=list, max_length=80)
+    language: Language = "bn"
+    max_questions: int = Field(default=40, ge=1, le=80)
+
+
+class ExtractedQuestion(Strict):
+    type: Literal["mcq", "short", "descriptive", "creative", "numerical", "true_false", "fill_blank", "definition"]
+    stem: str
+    options: list[Option]
+    correct_option_id: str
+    cq_parts: list[CqPart]
+    answer: str
+    explanation: str
+    difficulty: Literal["easy", "medium", "hard"]
+    marks: int
+    chapter_id: str
+
+
+class QuestionExtractOutput(Strict):
+    questions: list[ExtractedQuestion]
+
+
+class QuestionExtractResult(QuestionExtractOutput):
+    simulated: bool
+    model: str
+
+
+class ChapterMapRequest(BaseModel):
+    """Maps detected chapter headings of a book to the curriculum's chapters."""
+
+    headings: list[ChapterStart] = Field(max_length=200)
+    chapters: list[ChapterRef] = Field(max_length=80)
+
+
+class ChapterMatch(Strict):
+    chapter_id: str
+    page: int
+
+
+class ChapterMapOutput(Strict):
+    matches: list[ChapterMatch]
+
+
+class ChapterMapResult(ChapterMapOutput):
+    simulated: bool
+    model: str
+
+
+# ── Written-answer grading (exams) ────────────────────────────────────────
+
+
+class GradeItemInput(BaseModel):
+    id: str = Field(max_length=200)
+    question: str = Field(max_length=8000)
+    model_answer: str = Field(default="", max_length=8000)
+    answer: str = Field(default="", max_length=12_000)
+    max_marks: float = Field(gt=0, le=100)
+
+
+class GradeRequest(BaseModel):
+    items: list[GradeItemInput] = Field(min_length=1, max_length=30)
+    subject: str = Field(default="", max_length=200)
+    language: Language = "bn"
+
+
+class GradedItem(Strict):
+    id: str
+    marks: float
+    feedback: str
+    confidence: float
+
+
+class GradeOutput(Strict):
+    items: list[GradedItem]
+
+
+class GradeResult(GradeOutput):
+    simulated: bool
+    model: str
+
+
+# ── Pronunciation (English coach) ─────────────────────────────────────────
+
+
+class AudioInput(BaseModel):
+    media_type: Literal[
+        "audio/webm", "audio/ogg", "audio/wav", "audio/mpeg", "audio/mp3", "audio/mp4", "audio/aac", "audio/flac"
+    ]
+    data: str = Field(description="Base64 audio bytes", max_length=15_000_000)
+
+
+class PronunciationRequest(BaseModel):
+    target: str = Field(min_length=1, max_length=600)
+    audio: AudioInput | None = None
+    transcript: str | None = Field(default=None, max_length=2000, description="Device speech-to-text, if no audio")
+
+
+class WordScore(Strict):
+    word: str
+    ok: bool
+    heard: str
+    tip: str
+
+
+class PronunciationOutput(Strict):
+    transcript: str
+    accuracy: int
+    fluency: int
+    completeness: int
+    words: list[WordScore]
+    tips: list[str]
+
+
+class PronunciationResult(PronunciationOutput):
+    score: int
+    simulated: bool
+    model: str
+
+
+# ── Study plan ────────────────────────────────────────────────────────────
+
+
+class PlanChapter(BaseModel):
+    id: str = Field(max_length=160)
+    subject: str = Field(max_length=200)
+    title: str = Field(max_length=300)
+    mastery: int = Field(default=0, ge=0, le=100)
+
+
+class PlanRequest(BaseModel):
+    goal: str = Field(default="", max_length=500)
+    exam_date: str | None = Field(default=None, max_length=40)
+    start_date: str = Field(max_length=40)
+    days: int = Field(default=7, ge=1, le=60)
+    minutes_per_day: int = Field(default=90, ge=15, le=600)
+    weak_chapters: list[PlanChapter] = Field(default_factory=list, max_length=60)
+    chapters: list[PlanChapter] = Field(default_factory=list, max_length=120)
+    language: Language = "bn"
+
+
+class PlanTask(Strict):
+    date: str
+    chapter_id: str
+    kind: Literal["read", "practice", "revision", "mock_test", "flashcards"]
+    title: str
+    minutes: int
+
+
+class PlanOutput(Strict):
+    summary: str
+    tasks: list[PlanTask]
+
+
+class PlanResult(PlanOutput):
     simulated: bool
     model: str

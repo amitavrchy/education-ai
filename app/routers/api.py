@@ -10,18 +10,30 @@ from app.schemas import (
     AudioLessonResult,
     AvatarRequest,
     AvatarResult,
+    ChapterMapRequest,
+    ChapterMapResult,
     EmbedRequest,
     EmbedResult,
     EvaluateRequest,
     EvaluationResult,
+    ExtractRequest,
+    ExtractResult,
     FlashcardRequest,
     FlashcardResult,
     GenerateRequest,
     GenerateResult,
+    GradeRequest,
+    GradeResult,
     NoteRequest,
     NoteResult,
     OcrRequest,
     OcrResult,
+    PlanRequest,
+    PlanResult,
+    PronunciationRequest,
+    PronunciationResult,
+    QuestionExtractRequest,
+    QuestionExtractResult,
     SolveRequest,
     SolveResult,
     SpeechRequest,
@@ -35,7 +47,7 @@ from app.schemas import (
     WritingResult,
 )
 from app.security import require_internal_key
-from app.services import embeddings, evaluation, ocr, questions, speech, study, tutor
+from app.services import assess, documents, embeddings, evaluation, ocr, questions, speech, study, tutor
 
 router = APIRouter(prefix="/v1", dependencies=[Depends(require_internal_key)])
 
@@ -165,3 +177,39 @@ async def embed(req: EmbedRequest, llm: LLM = Depends(get_llm)):
     return EmbedResult(
         model=embeddings.MODEL, dimensions=embeddings.DIMENSIONS, vectors=[embeddings.embed(t) for t in req.texts]
     )
+
+
+@router.post("/documents/extract", response_model=ExtractResult)
+async def extract_document(req: ExtractRequest, llm: LLM = Depends(get_llm)):
+    """Text of a PDF page batch, a photo, or a Word/Excel/text file (pages + detected chapter starts)."""
+    return await documents.extract(llm, req)
+
+
+@router.post("/documents/questions", response_model=QuestionExtractResult)
+async def extract_questions(req: QuestionExtractRequest, llm: LLM = Depends(get_llm)):
+    """Questions found in a document's text, mapped to the given chapters (question-bank import)."""
+    return await documents.extract_questions(llm, req)
+
+
+@router.post("/documents/chapters", response_model=ChapterMapResult)
+async def map_chapters(req: ChapterMapRequest, llm: LLM = Depends(get_llm)):
+    """Maps a book's detected chapter headings to curriculum chapter ids (with start pages)."""
+    return await documents.map_chapters(llm, req)
+
+
+@router.post("/grade", response_model=GradeResult)
+async def grade(req: GradeRequest, llm: LLM = Depends(get_llm)):
+    """Marks written exam answers against their model answers (batch)."""
+    return await assess.grade(llm, req)
+
+
+@router.post("/english/pronunciation", response_model=PronunciationResult)
+async def pronunciation(req: PronunciationRequest, llm: LLM = Depends(get_llm)):
+    """Scores a recording (or transcript) of the student reading a sentence, word by word."""
+    return await assess.pronunciation(llm, req)
+
+
+@router.post("/study/plan", response_model=PlanResult)
+async def study_plan(req: PlanRequest, llm: LLM = Depends(get_llm)):
+    """Day-by-day study plan weighted towards weak chapters."""
+    return await assess.plan(llm, req)

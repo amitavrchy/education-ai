@@ -209,6 +209,11 @@ async def flashcards(llm: LLM, req: FlashcardRequest) -> FlashcardResult:
     msg = (
         f"Subject: {req.subject}. Chapter: {req.chapter}. Topics: {'; '.join(req.topics) or '-'}.\n"
         f"Make {req.count} cards. Language: {req.language}.\n\n<sources>\n{_sources(req.passages)}\n</sources>"
+        + (
+            f"\n\nMake the cards from this material:\n<material>\n{req.source_text}\n</material>"
+            if req.source_text
+            else ""
+        )
     )
     out = await llm.structured(
         system=prompts.FLASHCARDS, messages=_user(msg), schema=FlashcardOutput, effort="medium", mock=mock

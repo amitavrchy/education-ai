@@ -37,7 +37,7 @@ def to_contents(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         blocks = m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]
         parts = []
         for b in blocks:
-            if b.get("type") == "image":
+            if b.get("type") in ("image", "document", "audio"):
                 src = b["source"]
                 parts.append({"inline_data": {"mime_type": src["media_type"], "data": src["data"]}})
             elif b.get("text"):
