@@ -161,6 +161,8 @@ async def voice_reply(llm: LLM, req: VoiceRequest) -> VoiceResult:
     )
     if req.mode != "oral_exam":
         out.score, out.next_question = None, ""
+    elif not req.oral_question:
+        out.score = None
     elif out.score:
         out.score.max = max(1, min(3, out.score.max))
         out.score.got = max(0, min(out.score.max, out.score.got))
