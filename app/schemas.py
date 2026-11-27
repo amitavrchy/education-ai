@@ -138,6 +138,17 @@ class OcrResult(OcrOutput):
     model: str
 
 
+class SolveRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=8000)
+    subject_hint: str | None = Field(default=None, max_length=200)
+    language: Language = "bn"
+
+
+class SolveResult(Solution):
+    simulated: bool
+    model: str
+
+
 # ── Question generation ───────────────────────────────────────────────────
 
 

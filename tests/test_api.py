@@ -221,3 +221,9 @@ def test_gemini_converts_messages():
     assert _clean_schema(
         {"title": "X", "type": "object", "properties": {"title": {"title": "T", "type": "string"}}}
     ) == {"type": "object", "properties": {"title": {"type": "string"}}}
+
+
+def test_solve_text(client):
+    r = client.post("/v1/solve", headers=KEY, json={"text": "2x + 3 = 7"})
+    assert r.status_code == 200
+    assert r.json()["steps"]

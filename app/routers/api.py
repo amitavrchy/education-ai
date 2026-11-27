@@ -22,6 +22,8 @@ from app.schemas import (
     NoteResult,
     OcrRequest,
     OcrResult,
+    SolveRequest,
+    SolveResult,
     TutorAnswer,
     TutorReply,
     TutorRequest,
@@ -92,6 +94,12 @@ async def evaluate(req: EvaluateRequest, llm: LLM = Depends(get_llm), mb: int = 
 async def read(req: OcrRequest, llm: LLM = Depends(get_llm), mb: int = Depends(max_mb)):
     """Transcribes photographed questions/answers; optionally solves the problem."""
     return await ocr.read_image(llm, req, mb)
+
+
+@router.post("/solve", response_model=SolveResult)
+async def solve(req: SolveRequest, llm: LLM = Depends(get_llm)):
+    """Step-by-step solution of a typed problem (e.g. an OCR transcription the student corrected)."""
+    return await ocr.solve_text(llm, req)
 
 
 @router.post("/questions/generate", response_model=GenerateResult)

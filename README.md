@@ -10,6 +10,7 @@ key and stores the results. Built with FastAPI and the official Anthropic SDK (C
 | `POST /v1/tutor/answer` | Tutor answer grounded in the textbook passages the backend retrieved; cites them as [n]. JSON, or SSE with `Accept: text/event-stream` (`delta` … `done` \| `error`) | `POST /tutor/:sid/conversations/:id/messages` |
 | `POST /v1/evaluate` | Marks a typed or handwritten (image) answer against a rubric: per-criterion marks, total, dimensions, missing points, suggestions | `POST /evaluations/:sid/:id/evaluate` |
 | `POST /v1/ocr` | Reads photographed questions/answers (Bangla/English, maths); optionally solves them | `POST /ocr/:sid/solve` |
+| `POST /v1/solve` | Solves a typed problem (e.g. a corrected OCR transcription) | `POST /ocr/:sid/:jobId/solve` |
 | `POST /v1/questions/generate` | Drafts MCQ / short / creative (srijonshil) questions from a chapter's passages | `POST /questions/generate` |
 | `POST /v1/tutor/respond` | Tutor answer as JSON with cited passages, three follow-ups, warnings and confidence | tutor messages |
 | `POST /v1/avatar/answer` | Book avatar: answers only from the given pages of one book (text + speakable version) | `/avatar/:sid/sessions/:id/messages` |
@@ -60,7 +61,7 @@ and tests, no API key or cost. `AI_LLM=anthropic` calls Claude; credentials come
 ## Test
 
 ```bash
-uv run python -m pytest -q        # 21 tests, mock LLM, no network
+uv run python -m pytest -q        # 22 tests, mock LLM, no network
 uv run python -m ruff check app tests && uv run python -m ruff format --check app tests
 ```
 
