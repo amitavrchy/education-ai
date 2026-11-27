@@ -6,19 +6,32 @@ from fastapi.responses import StreamingResponse
 
 from app.llm import LLM, LLMError, Usage
 from app.schemas import (
+    AudioLessonRequest,
+    AudioLessonResult,
+    AvatarRequest,
+    AvatarResult,
     EmbedRequest,
     EmbedResult,
     EvaluateRequest,
     EvaluationResult,
+    FlashcardRequest,
+    FlashcardResult,
     GenerateRequest,
     GenerateResult,
+    NoteRequest,
+    NoteResult,
     OcrRequest,
     OcrResult,
     TutorAnswer,
+    TutorReply,
     TutorRequest,
+    VoiceRequest,
+    VoiceResult,
+    WritingRequest,
+    WritingResult,
 )
 from app.security import require_internal_key
-from app.services import embeddings, evaluation, ocr, questions, tutor
+from app.services import embeddings, evaluation, ocr, questions, study, tutor
 
 router = APIRouter(prefix="/v1", dependencies=[Depends(require_internal_key)])
 
@@ -87,8 +100,52 @@ async def generate(req: GenerateRequest, llm: LLM = Depends(get_llm)):
     return await questions.generate(llm, req)
 
 
+@router.post("/tutor/respond", response_model=TutorReply)
+async def tutor_respond(req: TutorRequest, llm: LLM = Depends(get_llm)):
+    """Grounded tutor answer with follow-up questions, warnings and confidence (structured JSON)."""
+    return await study.tutor_reply(llm, req)
+
+
+@router.post("/avatar/answer", response_model=AvatarResult)
+async def avatar_answer(req: AvatarRequest, llm: LLM = Depends(get_llm)):
+    """Book avatar: answers only from the given pages of one textbook (text + speakable version)."""
+    return await study.avatar_answer(llm, req)
+
+
+@router.post("/voice/reply", response_model=VoiceResult)
+async def voice_reply(req: VoiceRequest, llm: LLM = Depends(get_llm)):
+    """Voice tutor / oral exam turn: short speakable reply (the client does speech-to-text and TTS)."""
+    return await study.voice_reply(llm, req)
+
+
+@router.post("/audio/lesson", response_model=AudioLessonResult)
+async def audio_lesson(req: AudioLessonRequest, llm: LLM = Depends(get_llm)):
+    """Podcast-style lesson script in spoken segments (played with the device's TTS)."""
+    return await study.audio_lesson(llm, req)
+
+
+@router.post("/study/flashcards", response_model=FlashcardResult)
+async def make_flashcards(req: FlashcardRequest, llm: LLM = Depends(get_llm)):
+    return await study.flashcards(llm, req)
+
+
+@router.post("/study/notes", response_model=NoteResult)
+async def make_note(req: NoteRequest, llm: LLM = Depends(get_llm)):
+    return await study.note(llm, req)
+
+
+@router.post("/english/writing", response_model=WritingResult)
+async def english_writing(req: WritingRequest, llm: LLM = Depends(get_llm)):
+    return await study.writing_feedback(llm, req)
+
+
 @router.post("/embed", response_model=EmbedResult)
-async def embed(req: EmbedRequest):
+async def embed(req: EmbedRequest, llm: LLM = Depends(get_llm)):
+    """Gemini embeddings when AI_LLM=gemini; otherwise the offline `hash-v1` vectors."""
+    embedder = getattr(llm, "embed", None)
+    if embedder is not None:
+        vectors = await embedder(req.texts, embeddings.DIMENSIONS)
+        return EmbedResult(model=f"gemini:{embeddings.DIMENSIONS}", dimensions=embeddings.DIMENSIONS, vectors=vectors)
     return EmbedResult(
         model=embeddings.MODEL, dimensions=embeddings.DIMENSIONS, vectors=[embeddings.embed(t) for t in req.texts]
     )

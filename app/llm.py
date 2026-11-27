@@ -45,7 +45,14 @@ class LLM(Protocol):
     simulated: bool
 
     def stream_text(
-        self, *, system: str, messages: list[dict[str, Any]], effort: Effort, mock_text: str, usage: Usage
+        self,
+        *,
+        system: str,
+        messages: list[dict[str, Any]],
+        effort: Effort,
+        mock_text: str,
+        usage: Usage,
+        fast: bool = False,
     ) -> AsyncIterator[str]: ...
 
     async def structured(
@@ -57,6 +64,7 @@ class LLM(Protocol):
         effort: Effort,
         mock: Callable[[], T],
         usage: Usage | None = None,
+        fast: bool = False,
     ) -> T: ...
 
 
@@ -114,7 +122,14 @@ class AnthropicLLM:
         usage.cache_read_input_tokens += getattr(u, "cache_read_input_tokens", 0) or 0
 
     async def stream_text(
-        self, *, system: str, messages: list[dict[str, Any]], effort: Effort, mock_text: str, usage: Usage
+        self,
+        *,
+        system: str,
+        messages: list[dict[str, Any]],
+        effort: Effort,
+        mock_text: str,
+        usage: Usage,
+        fast: bool = False,
     ) -> AsyncIterator[str]:
         try:
             async with self._client.beta.messages.stream(
@@ -143,6 +158,7 @@ class AnthropicLLM:
         effort: Effort,
         mock: Callable[[], T],
         usage: Usage | None = None,
+        fast: bool = False,
     ) -> T:
         try:
             async with self._client.beta.messages.stream(
@@ -172,7 +188,14 @@ class MockLLM:
     simulated = True
 
     async def stream_text(
-        self, *, system: str, messages: list[dict[str, Any]], effort: Effort, mock_text: str, usage: Usage
+        self,
+        *,
+        system: str,
+        messages: list[dict[str, Any]],
+        effort: Effort,
+        mock_text: str,
+        usage: Usage,
+        fast: bool = False,
     ) -> AsyncIterator[str]:
         for i in range(0, len(mock_text), 24):
             yield mock_text[i : i + 24]
@@ -186,9 +209,14 @@ class MockLLM:
         effort: Effort,
         mock: Callable[[], T],
         usage: Usage | None = None,
+        fast: bool = False,
     ) -> T:
         return mock()
 
 
 def build_llm(settings: Settings) -> LLM:
+    if settings.ai_llm == "gemini":
+        from app.gemini import GeminiLLM
+
+        return GeminiLLM(settings)
     return AnthropicLLM(settings) if settings.ai_llm == "anthropic" else MockLLM()

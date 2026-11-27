@@ -17,7 +17,7 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     app.state.settings = settings
     app.state.llm = build_llm(settings)
-    log.info("AI service ready: llm=%s model=%s", settings.ai_llm, settings.ai_model)
+    log.info("AI service ready: llm=%s", settings.ai_llm)
     yield
 
 
@@ -43,4 +43,5 @@ async def validation_error(_: Request, error: RequestValidationError):
 @app.get("/health")
 async def health(request: Request):
     s = request.app.state.settings
-    return {"status": "ok", "llm": s.ai_llm, "model": s.ai_model if s.ai_llm == "anthropic" else "mock"}
+    model = {"anthropic": s.ai_model, "gemini": s.gemini_model}.get(s.ai_llm, "mock")
+    return {"status": "ok", "llm": s.ai_llm, "model": model}
