@@ -233,3 +233,27 @@ def test_solve_text(client):
     r = client.post("/v1/solve", headers=KEY, json={"text": "2x + 3 = 7"})
     assert r.status_code == 200
     assert r.json()["steps"]
+
+
+def test_gemini_retries_rate_limits_then_uses_the_fast_model():
+    import asyncio
+
+    import httpx
+
+    from app.config import Settings
+    from app.gemini import GeminiLLM
+
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if len(calls) < 3:
+            return httpx.Response(429, json={"error": {"details": [{"retryDelay": "0s"}]}})
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '{"answer": "ok"}'}]}}]})
+
+    settings = Settings(ai_service_key="x" * 32, ai_llm="gemini", gemini_api_key="k")
+    llm = GeminiLLM(settings, client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    data = asyncio.run(llm._post(f"https://example.test/models/{settings.gemini_model}:generateContent", {}))
+    assert data["candidates"][0]["content"]["parts"][0]["text"] == '{"answer": "ok"}'
+    assert calls[-1].endswith(f"{settings.gemini_fast_model}:generateContent")
+    assert len(calls) == 3

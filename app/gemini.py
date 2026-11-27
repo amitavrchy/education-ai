@@ -7,7 +7,9 @@ re-validated here, exactly like the Anthropic provider.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 from collections.abc import AsyncIterator, Callable
 from typing import Any, TypeVar
 
@@ -20,6 +22,7 @@ from app.llm import Effort, LLMError, Usage, json_schema_for
 T = TypeVar("T", bound=BaseModel)
 
 BASE = "https://generativelanguage.googleapis.com/v1beta"
+MAX_RETRY_WAIT_S = 20.0
 
 
 def _thinking(effort: Effort) -> dict[str, Any]:
@@ -121,11 +124,27 @@ class GeminiLLM:
         parts = (c.get("content") or {}).get("parts") or []
         return "".join(p.get("text", "") for p in parts if not p.get("thought"))
 
+    @staticmethod
+    def _retry_after(res: httpx.Response) -> float:
+        """Seconds Gemini asks us to wait (RetryInfo.retryDelay or Retry-After), capped."""
+        m = re.search(r'"retryDelay":\s*"(\d+(?:\.\d+)?)s"', res.text)
+        delay = float(m.group(1)) if m else float(res.headers.get("retry-after", 0) or 0)
+        return max(1.0, min(delay or 2.0, MAX_RETRY_WAIT_S))
+
     async def _post(self, url: str, body: dict[str, Any]) -> dict[str, Any]:
-        try:
-            res = await self._client.post(url, headers=self._headers(), json=body)
-        except httpx.HTTPError as error:
-            raise LLMError("UPSTREAM_UNAVAILABLE", 503, str(error)) from error
+        """POST with retries on rate limits (free-tier quotas are per minute); after the retries the
+        request falls back once to the fast model, which has its own quota."""
+        attempts = [url, url, url.replace(f"/models/{self._model}:", f"/models/{self._fast}:")]
+        res: httpx.Response | None = None
+        for i, target in enumerate(attempts):
+            try:
+                res = await self._client.post(target, headers=self._headers(), json=body)
+            except httpx.HTTPError as error:
+                raise LLMError("UPSTREAM_UNAVAILABLE", 503, str(error)) from error
+            if res.status_code not in (429, 503) or i == len(attempts) - 1:
+                break
+            await asyncio.sleep(self._retry_after(res) if i < 1 else 1.0)
+        assert res is not None
         if res.status_code >= 400:
             raise self._map_status(res.status_code, res.text)
         return res.json()
