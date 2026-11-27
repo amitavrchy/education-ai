@@ -257,3 +257,36 @@ def test_gemini_retries_rate_limits_then_uses_the_fast_model():
     assert data["candidates"][0]["content"]["parts"][0]["text"] == '{"answer": "ok"}'
     assert calls[-1].endswith(f"{settings.gemini_fast_model}:generateContent")
     assert len(calls) == 3
+
+
+def test_tts_mock_returns_wav(client):
+    r = client.post("/v1/tts", headers=KEY, json={"text": "আসসালামু আলাইকুম", "language": "bn"})
+    assert r.status_code == 200
+    assert base64.b64decode(r.json()["data"]).startswith(b"RIFF")
+    assert r.json()["simulated"] is True
+
+
+def test_tts_wraps_raw_pcm_and_falls_back_on_rate_limits():
+    import asyncio
+
+    import httpx
+
+    from app.config import Settings
+    from app.schemas import SpeechRequest
+    from app.services import speech
+
+    pcm = base64.b64encode(b"\0\0" * 2400).decode()
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if len(calls) == 1:
+            return httpx.Response(429, json={})
+        inline = {"mimeType": "audio/L16;codec=pcm;rate=24000", "data": pcm}
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"inlineData": inline}]}}]})
+
+    settings = Settings(ai_service_key="x" * 32, ai_llm="gemini", gemini_api_key="k")
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    out = asyncio.run(speech.synthesize(settings, client, SpeechRequest(text="**ত্বরণ** $a$")))
+    assert base64.b64decode(out.data).startswith(b"RIFF")
+    assert len(calls) == 2 and out.model == settings.gemini_tts_models.split(",")[1]

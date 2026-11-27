@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash"
     gemini_fast_model: str = "gemini-3.5-flash-lite"
     gemini_embedding_model: str = "gemini-embedding-001"
+    # Text-to-speech (Bangla voices are missing on most browsers/phones, so speech is made here).
+    gemini_tts_models: str = "gemini-3.8-flash-lite-tts,gemini-3.8-flash-tts,gemini-2.5-flash-preview-tts"
     gemini_timeout_s: float = 90
     ai_refusal_fallback: bool = True
     ai_service_key: str = Field(min_length=32)

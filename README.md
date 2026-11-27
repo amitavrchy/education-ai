@@ -19,6 +19,7 @@ key and stores the results. Built with FastAPI and the official Anthropic SDK (C
 | `POST /v1/study/flashcards` | Flashcards from a chapter | `/flashcards/:sid/generate` |
 | `POST /v1/study/notes` | Study notes (HTML) by kind, or a summary of a Q&A, conversation or upload | `/notes/:sid/generate` |
 | `POST /v1/english/writing` | English writing feedback (scores, issues with fixes, strengths) | `/english/:sid/writing` |
+| `POST /v1/tts` | Speech (WAV) with Gemini TTS: Bangla/English, female/male teacher voice; falls through the TTS models on rate limits | `POST /speech` (avatar, voice tutor, audio lessons) |
 | `POST /v1/embed` | Gemini embeddings (768 dims) with `AI_LLM=gemini`; otherwise local `hash-v1` | vector search |
 | `GET /health` | Liveness + which LLM is active | ops |
 
@@ -61,7 +62,7 @@ and tests, no API key or cost. `AI_LLM=anthropic` calls Claude; credentials come
 ## Test
 
 ```bash
-uv run python -m pytest -q        # 22 tests, mock LLM, no network
+uv run python -m pytest -q        # 25 tests, mock LLM, no network
 uv run python -m ruff check app tests && uv run python -m ruff format --check app tests
 ```
 

@@ -24,6 +24,8 @@ from app.schemas import (
     OcrResult,
     SolveRequest,
     SolveResult,
+    SpeechRequest,
+    SpeechResult,
     TutorAnswer,
     TutorReply,
     TutorRequest,
@@ -33,7 +35,7 @@ from app.schemas import (
     WritingResult,
 )
 from app.security import require_internal_key
-from app.services import embeddings, evaluation, ocr, questions, study, tutor
+from app.services import embeddings, evaluation, ocr, questions, speech, study, tutor
 
 router = APIRouter(prefix="/v1", dependencies=[Depends(require_internal_key)])
 
@@ -145,6 +147,12 @@ async def make_note(req: NoteRequest, llm: LLM = Depends(get_llm)):
 @router.post("/english/writing", response_model=WritingResult)
 async def english_writing(req: WritingRequest, llm: LLM = Depends(get_llm)):
     return await study.writing_feedback(llm, req)
+
+
+@router.post("/tts", response_model=SpeechResult)
+async def tts(req: SpeechRequest, request: Request):
+    """Speech for the book avatar, voice tutor and audio lessons (WAV, base64)."""
+    return await speech.synthesize(request.app.state.settings, getattr(request.app.state, "http", None), req)
 
 
 @router.post("/embed", response_model=EmbedResult)

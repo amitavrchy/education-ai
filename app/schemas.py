@@ -429,3 +429,19 @@ class WritingOutput(Strict):
 class WritingResult(WritingOutput):
     simulated: bool
     model: str
+
+
+# ── Text-to-speech ────────────────────────────────────────────────────────
+
+
+class SpeechRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2500)
+    language: Literal["bn", "en"] = "bn"
+    voice: Literal["female", "male"] = "female"
+
+
+class SpeechResult(BaseModel):
+    media_type: str
+    data: str = Field(description="Base64 audio bytes")
+    simulated: bool
+    model: str
