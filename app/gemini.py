@@ -140,7 +140,7 @@ class GeminiLLM:
             try:
                 res = await self._client.post(target, headers=self._headers(), json=body)
             except httpx.HTTPError as error:
-                raise LLMError("UPSTREAM_UNAVAILABLE", 503, str(error)) from error
+                raise LLMError("UPSTREAM_UNAVAILABLE", 503, repr(error)) from error
             if res.status_code not in (429, 503) or i == len(attempts) - 1:
                 break
             await asyncio.sleep(self._retry_after(res) if i < 1 else 1.0)
@@ -177,7 +177,7 @@ class GeminiLLM:
                     if text:
                         yield text
         except httpx.HTTPError as error:
-            raise LLMError("UPSTREAM_UNAVAILABLE", 503, str(error)) from error
+            raise LLMError("UPSTREAM_UNAVAILABLE", 503, repr(error)) from error
         self._record(usage, last)
 
     async def structured(
