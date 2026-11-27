@@ -97,6 +97,9 @@ class GeminiLLM:
         if status in (401, 403):
             return LLMError("AI_NOT_CONFIGURED", 503)
         if status == 429:
+            # A per-day free-tier quota won't recover by retrying in a minute.
+            if "PerDay" in text:
+                return LLMError("DAILY_QUOTA_EXHAUSTED", 429)
             return LLMError("UPSTREAM_RATE_LIMITED", 429)
         if status in (400, 404):
             return LLMError("UPSTREAM_BAD_REQUEST", 502, text[:500])
@@ -141,7 +144,7 @@ class GeminiLLM:
                 res = await self._client.post(target, headers=self._headers(), json=body)
             except httpx.HTTPError as error:
                 raise LLMError("UPSTREAM_UNAVAILABLE", 503, repr(error)) from error
-            if res.status_code not in (429, 503) or i == len(attempts) - 1:
+            if res.status_code not in (429, 503) or i == len(attempts) - 1 or "PerDay" in res.text:
                 break
             await asyncio.sleep(self._retry_after(res) if i < 1 else 1.0)
         assert res is not None
