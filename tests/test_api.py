@@ -174,7 +174,13 @@ def test_avatar_answer_only_cites_given_pages(client):
 
 
 def test_voice_oral_exam_scores_and_tutor_does_not(client):
-    oral = client.post("/v1/voice/reply", headers=KEY, json={"text": "বেগের পরিবর্তন", "mode": "oral_exam"}).json()
+    first = client.post("/v1/voice/reply", headers=KEY, json={"text": "শুরু", "mode": "oral_exam"}).json()
+    assert first["score"] is None and first["next_question"]
+    oral = client.post(
+        "/v1/voice/reply",
+        headers=KEY,
+        json={"text": "বেগের পরিবর্তন", "mode": "oral_exam", "oral_question": "ত্বরণ কাকে বলে?"},
+    ).json()
     assert oral["score"]["max"] <= 3 and oral["next_question"]
     tutor_turn = client.post("/v1/voice/reply", headers=KEY, json={"text": "ত্বরণ কী?"}).json()
     assert tutor_turn["score"] is None and tutor_turn["next_question"] == ""
