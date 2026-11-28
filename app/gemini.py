@@ -75,6 +75,7 @@ class GeminiLLM:
         self._model = settings.gemini_model
         self._fast = settings.gemini_fast_model
         self._embedding_model = settings.gemini_embedding_model
+        self._fallbacks = [x.strip() for x in settings.gemini_fallback_models.split(",") if x.strip()]
         self._client = client or httpx.AsyncClient(timeout=settings.gemini_timeout_s)
 
     @property
@@ -134,19 +135,32 @@ class GeminiLLM:
         delay = float(m.group(1)) if m else float(res.headers.get("retry-after", 0) or 0)
         return max(1.0, min(delay or 2.0, MAX_RETRY_WAIT_S))
 
+    def _chain(self, model: str) -> list[str]:
+        """The model to try first, then the fallbacks (each has its own free-tier quota)."""
+        out = [model]
+        for m in [self._fast, *self._fallbacks]:
+            if m and m not in out:
+                out.append(m)
+        return out
+
     async def _post(self, url: str, body: dict[str, Any]) -> dict[str, Any]:
-        """POST with retries on rate limits (free-tier quotas are per minute); after the retries the
-        request falls back once to the fast model, which has its own quota."""
-        attempts = [url, url, url.replace(f"/models/{self._model}:", f"/models/{self._fast}:")]
+        """POST with fallbacks: a per-minute rate limit is retried once on the same model; a used-up
+        daily quota (or a second rate limit) moves on to the next model in the chain."""
+        m = re.search(r"/models/([^:]+):", url)
+        models = self._chain(m.group(1)) if m and "embed" not in m.group(1) else [m.group(1) if m else ""]
         res: httpx.Response | None = None
-        for i, target in enumerate(attempts):
-            try:
-                res = await self._client.post(target, headers=self._headers(), json=body)
-            except httpx.HTTPError as error:
-                raise LLMError("UPSTREAM_UNAVAILABLE", 503, repr(error)) from error
-            if res.status_code not in (429, 503) or i == len(attempts) - 1 or "PerDay" in res.text:
+        for k, model in enumerate(models):
+            target = url.replace(f"/models/{models[0]}:", f"/models/{model}:") if model else url
+            for attempt in range(2):
+                try:
+                    res = await self._client.post(target, headers=self._headers(), json=body)
+                except httpx.HTTPError as error:
+                    raise LLMError("UPSTREAM_UNAVAILABLE", 503, repr(error)) from error
+                if res.status_code not in (429, 503) or "PerDay" in res.text or attempt == 1:
+                    break
+                await asyncio.sleep(self._retry_after(res))
+            if res.status_code not in (429, 503) or k == len(models) - 1:
                 break
-            await asyncio.sleep(self._retry_after(res) if i < 1 else 1.0)
         assert res is not None
         if res.status_code >= 400:
             raise self._map_status(res.status_code, res.text)
@@ -162,23 +176,28 @@ class GeminiLLM:
         usage: Usage,
         fast: bool = False,
     ) -> AsyncIterator[str]:
-        model = self._fast if fast else self._model
-        url = f"{BASE}/models/{model}:streamGenerateContent?alt=sse"
         last: dict[str, Any] = {}
+        models = self._chain(self._fast if fast else self._model)
         try:
-            async with self._client.stream(
-                "POST", url, headers=self._headers(), json=self._body(system, messages, effort)
-            ) as res:
-                if res.status_code >= 400:
-                    raise self._map_status(res.status_code, (await res.aread()).decode(errors="ignore"))
-                async for line in res.aiter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    data = json.loads(line[5:])
-                    last = data
-                    text = self._text(data)
-                    if text:
-                        yield text
+            for k, model in enumerate(models):
+                url = f"{BASE}/models/{model}:streamGenerateContent?alt=sse"
+                async with self._client.stream(
+                    "POST", url, headers=self._headers(), json=self._body(system, messages, effort)
+                ) as res:
+                    if res.status_code >= 400:
+                        text = (await res.aread()).decode(errors="ignore")
+                        if res.status_code in (429, 503) and k < len(models) - 1:
+                            continue  # quota or overload on this model: try the next one
+                        raise self._map_status(res.status_code, text)
+                    async for line in res.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        data = json.loads(line[5:])
+                        last = data
+                        text = self._text(data)
+                        if text:
+                            yield text
+                    break
         except httpx.HTTPError as error:
             raise LLMError("UPSTREAM_UNAVAILABLE", 503, repr(error)) from error
         self._record(usage, last)
