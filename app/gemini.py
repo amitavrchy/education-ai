@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from collections.abc import AsyncIterator, Callable
 from typing import Any, TypeVar
@@ -22,6 +23,7 @@ from app.llm import Effort, LLMError, Usage, json_schema_for
 T = TypeVar("T", bound=BaseModel)
 
 BASE = "https://generativelanguage.googleapis.com/v1beta"
+log = logging.getLogger("gemini.usage")
 MAX_RETRY_WAIT_S = 20.0
 
 
@@ -107,6 +109,19 @@ class GeminiLLM:
         return LLMError("UPSTREAM_ERROR", 503 if status >= 500 else 502, text[:500])
 
     @staticmethod
+    def _log_usage(model: str, data: dict[str, Any]) -> None:
+        """One line per call with the billed token counts (cost tracking)."""
+        u = data.get("usageMetadata") or {}
+        log.info(
+            "usage model=%s in=%s out=%s think=%s cached=%s",
+            data.get("modelVersion") or model,
+            u.get("promptTokenCount", 0),
+            u.get("candidatesTokenCount", 0),
+            u.get("thoughtsTokenCount", 0),
+            u.get("cachedContentTokenCount", 0),
+        )
+
+    @staticmethod
     def _record(usage: Usage | None, data: dict[str, Any]) -> None:
         if usage is None:
             return
@@ -164,7 +179,10 @@ class GeminiLLM:
         assert res is not None
         if res.status_code >= 400:
             raise self._map_status(res.status_code, res.text)
-        return res.json()
+        data = res.json()
+        if "usageMetadata" in data:
+            self._log_usage(target.split("/models/")[1].split(":")[0], data)
+        return data
 
     async def stream_text(
         self,
@@ -201,6 +219,8 @@ class GeminiLLM:
         except httpx.HTTPError as error:
             raise LLMError("UPSTREAM_UNAVAILABLE", 503, repr(error)) from error
         self._record(usage, last)
+        if last:
+            self._log_usage(self._model, last)
 
     async def structured(
         self,

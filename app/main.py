@@ -9,6 +9,7 @@ from app.config import get_settings
 from app.llm import LLMError, build_llm
 from app.routers.api import router
 
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("shikkhaai.ai")
 
 
