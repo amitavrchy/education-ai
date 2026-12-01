@@ -11,6 +11,7 @@ import wave
 
 import httpx
 
+from app import usage_log
 from app.config import Settings
 from app.llm import LLMError
 from app.schemas import SpeechRequest, SpeechResult
@@ -79,6 +80,9 @@ async def synthesize(settings: Settings, client: httpx.AsyncClient | None, req: 
             if not raw.startswith(b"RIFF"):
                 rate = int(m.group(1)) if (m := re.search(r"rate=(\d+)", mime)) else 24_000
                 raw = wav_from_pcm(raw, rate)
+            # 16-bit mono WAV: bytes after the 44-byte header / (2 × sample rate) = seconds.
+            rate = int.from_bytes(raw[24:28], "little") or 24_000
+            usage_log.record(model, len(req.text), 0, round((len(raw) - 44) / (2 * rate), 2))
             return SpeechResult(
                 media_type="audio/wav", data=base64.b64encode(raw).decode(), simulated=False, model=model
             )

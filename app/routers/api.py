@@ -213,3 +213,11 @@ async def pronunciation(req: PronunciationRequest, llm: LLM = Depends(get_llm)):
 async def study_plan(req: PlanRequest, llm: LLM = Depends(get_llm)):
     """Day-by-day study plan weighted towards weak chapters."""
     return await assess.plan(llm, req)
+
+
+@router.get("/usage")
+async def usage(days: int = 30):
+    """AI calls, tokens and TTS seconds per day (cost tracking)."""
+    from app import usage_log
+
+    return {"days": usage_log.summary(max(1, min(days, 365)))}

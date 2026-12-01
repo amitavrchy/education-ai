@@ -17,6 +17,7 @@ from typing import Any, TypeVar
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from app import usage_log
 from app.config import Settings
 from app.llm import Effort, LLMError, Usage, json_schema_for
 
@@ -110,8 +111,14 @@ class GeminiLLM:
 
     @staticmethod
     def _log_usage(model: str, data: dict[str, Any]) -> None:
-        """One line per call with the billed token counts (cost tracking)."""
+        """One line per call with the billed token counts (cost tracking); also kept in the daily
+        usage file that /v1/usage reports from."""
         u = data.get("usageMetadata") or {}
+        usage_log.record(
+            data.get("modelVersion") or model,
+            u.get("promptTokenCount", 0) or 0,
+            (u.get("candidatesTokenCount", 0) or 0) + (u.get("thoughtsTokenCount", 0) or 0),
+        )
         log.info(
             "usage model=%s in=%s out=%s think=%s cached=%s",
             data.get("modelVersion") or model,
