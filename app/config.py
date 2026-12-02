@@ -10,8 +10,18 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    ai_llm: Literal["mock", "anthropic"] = "mock"
+    ai_llm: Literal["mock", "anthropic", "gemini"] = "mock"
     ai_model: str = "claude-opus-5-5"
+    # Gemini (Google AI Studio key). ai_fast_model serves short, latency-sensitive replies (voice, avatar).
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash"
+    gemini_fast_model: str = "gemini-3.5-flash-lite"
+    gemini_embedding_model: str = "gemini-embedding-001"
+    # Tried in order when a model is rate limited or out of its daily (free-tier) quota.
+    gemini_fallback_models: str = "gemini-3.8-flash,gemini-2.5-flash"
+    # Text-to-speech (Bangla voices are missing on most browsers/phones, so speech is made here).
+    gemini_tts_models: str = "gemini-3.8-flash-lite-tts,gemini-3.8-flash-tts,gemini-2.5-flash-preview-tts"
+    gemini_timeout_s: float = 90
     ai_refusal_fallback: bool = True
     ai_service_key: str = Field(min_length=32)
     ai_port: int = 8100

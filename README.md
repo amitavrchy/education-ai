@@ -10,8 +10,17 @@ key and stores the results. Built with FastAPI and the official Anthropic SDK (C
 | `POST /v1/tutor/answer` | Tutor answer grounded in the textbook passages the backend retrieved; cites them as [n]. JSON, or SSE with `Accept: text/event-stream` (`delta` … `done` \| `error`) | `POST /tutor/:sid/conversations/:id/messages` |
 | `POST /v1/evaluate` | Marks a typed or handwritten (image) answer against a rubric: per-criterion marks, total, dimensions, missing points, suggestions | `POST /evaluations/:sid/:id/evaluate` |
 | `POST /v1/ocr` | Reads photographed questions/answers (Bangla/English, maths); optionally solves them | `POST /ocr/:sid/solve` |
+| `POST /v1/solve` | Solves a typed problem (e.g. a corrected OCR transcription) | `POST /ocr/:sid/:jobId/solve` |
 | `POST /v1/questions/generate` | Drafts MCQ / short / creative (srijonshil) questions from a chapter's passages | `POST /questions/generate` |
-| `POST /v1/embed` | Local deterministic embeddings (`hash-v1`, 384 dims) | — (for future vector search) |
+| `POST /v1/tutor/respond` | Tutor answer as JSON with cited passages, three follow-ups, warnings and confidence | tutor messages |
+| `POST /v1/avatar/answer` | Book avatar: answers only from the given pages of one book (text + speakable version) | `/avatar/:sid/sessions/:id/messages` |
+| `POST /v1/voice/reply` | Voice tutor / oral exam turn (short speakable reply, oral score) | `/voice/:sid/reply` |
+| `POST /v1/audio/lesson` | Podcast-style lesson script in spoken segments | `/audio-lessons/generate` |
+| `POST /v1/study/flashcards` | Flashcards from a chapter | `/flashcards/:sid/generate` |
+| `POST /v1/study/notes` | Study notes (HTML) by kind, or a summary of a Q&A, conversation or upload | `/notes/:sid/generate` |
+| `POST /v1/english/writing` | English writing feedback (scores, issues with fixes, strengths) | `/english/:sid/writing` |
+| `POST /v1/tts` | Speech (WAV) with Gemini TTS: Bangla/English, female/male teacher voice; falls through the TTS models on rate limits | `POST /speech` (avatar, voice tutor, audio lessons) |
+| `POST /v1/embed` | Gemini embeddings (768 dims) with `AI_LLM=gemini`; otherwise local `hash-v1` | vector search |
 | `GET /health` | Liveness + which LLM is active | ops |
 
 Every `/v1` route requires `X-Internal-Key` (= `AI_SERVICE_KEY`, same value as the backend's).
@@ -27,6 +36,9 @@ uv run python -m uvicorn app.main:app --port 8100
 ```
 
 Backend `.env`: `AI_PROVIDER=service`, `AI_SERVICE_URL=http://localhost:8100`, `AI_SERVICE_KEY=<same key>`.
+
+`AI_LLM=gemini` uses Google Gemini through its REST API (`GEMINI_API_KEY`; `GEMINI_MODEL` for answers,
+`GEMINI_FAST_MODEL` for short replies). Structured outputs use `responseJsonSchema` and are re-validated the same way.
 
 `AI_LLM=mock` (default) answers offline and deterministically, flagged `simulated: true` — for development
 and tests, no API key or cost. `AI_LLM=anthropic` calls Claude; credentials come from `ANTHROPIC_API_KEY`
@@ -50,8 +62,8 @@ and tests, no API key or cost. `AI_LLM=anthropic` calls Claude; credentials come
 ## Test
 
 ```bash
-uv run python -m pytest -q        # 15 tests, mock LLM, no network
-uv run python -m ruff check . && uv run python -m ruff format --check .
+uv run python -m pytest -q        # 25 tests, mock LLM, no network
+uv run python -m ruff check app tests && uv run python -m ruff format --check app tests
 ```
 
 (`python -m …` because Windows Application Control blocks the generated `.exe` launchers on the dev machine.)

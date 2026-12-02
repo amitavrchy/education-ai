@@ -1,6 +1,6 @@
 from app import prompts
 from app.llm import LLM
-from app.schemas import OcrOutput, OcrRequest, OcrResult, Solution
+from app.schemas import OcrOutput, OcrRequest, OcrResult, Solution, SolveRequest, SolveResult
 from app.services.images import image_blocks
 
 
@@ -40,3 +40,19 @@ async def read_image(llm: LLM, req: OcrRequest, max_image_mb: int) -> OcrResult:
     if not req.solve:
         out.solution = None
     return OcrResult(**out.model_dump(), simulated=llm.simulated, model=llm.name)
+
+
+async def solve_text(llm: LLM, req: SolveRequest) -> SolveResult:
+    """Solves a typed (or OCR-corrected) problem without an image."""
+
+    def mock() -> Solution:
+        return Solution(
+            steps=["(simulated) Read the problem", "(simulated) Apply the formula"], answer="—", explanation=""
+        )
+
+    hint = f" Subject hint: {req.subject_hint}." if req.subject_hint else ""
+    msg = f"Solve this problem.{hint} Language for the solution: {req.language}.\n\n<problem>\n{req.text}\n</problem>"
+    out = await llm.structured(
+        system=prompts.OCR, messages=[{"role": "user", "content": msg}], schema=Solution, effort="medium", mock=mock
+    )
+    return SolveResult(**out.model_dump(), simulated=llm.simulated, model=llm.name)
