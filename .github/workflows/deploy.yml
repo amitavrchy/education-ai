@@ -1,16 +1,19 @@
 name: deploy
 
-# Tests, builds ghcr.io/amitavrchy/education-ai and restarts the "ai" service on the VPS
-# (stack: education-backend/docker-compose.prod.yml in /opt/shikkhaai).
-# Repository secrets: VPS_HOST, VPS_USER, VPS_SSH_KEY, VPS_KNOWN_HOSTS (same as education-backend).
+# CI/CD for the AI service on AWS EC2 (eu-north-1, /opt/shikkhaai; stack files live in education-backend/deploy/aws):
+#   pull request  → checks
+#   push to main  → checks, then image ghcr.io/amitavrchy/education-ai:<sha>, then deploy (service "ai")
+#   manual run    → deploy any branch
+# Repository secrets: EC2_HOST, EC2_USER, EC2_SSH_KEY, EC2_KNOWN_HOSTS (same as education-backend).
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: deploy-production
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('ci-{0}', github.ref) || 'deploy-production' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -30,9 +33,10 @@ jobs:
       - run: uv run python -m pytest -q
 
   image:
+    if: github.event_name != 'pull_request'
     needs: check
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
       packages: write
@@ -54,28 +58,38 @@ jobs:
           labels: |
             com.shikkhaai.image=ai
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
   deploy:
+    name: deploy to AWS EC2
     needs: image
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: production
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://16-192-185-86.sslip.io
     permissions:
       contents: read
       packages: read
     steps:
-      - name: Release
+      - name: Set up SSH
         env:
-          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-          TARGET: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
         run: |
           install -m 700 -d ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          printf '%s\n' "$GHCR_TOKEN" | ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "$TARGET" \
-            "bash /opt/shikkhaai/deploy/deploy-service.sh ai '${{ github.sha }}' '${{ github.actor }}'"
-          rm -f ~/.ssh/deploy_key
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf 'Host ec2\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n' \
+            "${{ secrets.EC2_HOST }}" "${{ secrets.EC2_USER }}" > ~/.ssh/config
+      - name: Release
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s\n' "$GHCR_TOKEN" | ssh ec2 "bash /opt/shikkhaai/deploy/deploy.sh ai '${{ github.sha }}' '${{ github.actor }}'"
+      - name: Smoke test (through Caddy on the host)
+        # Checked over SSH: the public check also depends on the AWS security group (ports 80/443).
+        run: ssh ec2 "curl -fsS -m 15 --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null -w 'HTTP %{http_code}\n' http://localhost/ai/health"
+      - if: always()
+        run: rm -f ~/.ssh/deploy_key
