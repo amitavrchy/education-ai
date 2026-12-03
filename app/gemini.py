@@ -26,6 +26,23 @@ T = TypeVar("T", bound=BaseModel)
 BASE = "https://generativelanguage.googleapis.com/v1beta"
 log = logging.getLogger("gemini.usage")
 MAX_RETRY_WAIT_S = 20.0
+# Statuses that a different API key (another project's quota, or a valid key) may not hit.
+KEY_FALLBACK_STATUSES = (401, 403, 429)
+
+
+def key_failed(res: httpx.Response) -> bool:
+    """True when another key could succeed: 401/403/429, or 400 API_KEY_INVALID (bad or expired key)."""
+    return res.status_code in KEY_FALLBACK_STATUSES or (res.status_code == 400 and "API_KEY_INVALID" in res.text)
+
+
+def key_rejected(res: httpx.Response) -> bool:
+    return res.status_code in (401, 403) or (res.status_code == 400 and "API_KEY_INVALID" in res.text)
+
+
+def api_keys(settings: Settings) -> list[str]:
+    """Primary key first, then the backup key (if set and different)."""
+    keys = [k.strip() for k in (settings.gemini_api_key, settings.gemini_backup_api_key) if k and k.strip()]
+    return list(dict.fromkeys(keys))
 
 
 def _thinking(effort: Effort) -> dict[str, Any]:
@@ -74,7 +91,7 @@ class GeminiLLM:
     def __init__(self, settings: Settings, client: httpx.AsyncClient | None = None) -> None:
         if not settings.gemini_api_key:
             raise RuntimeError("GEMINI_API_KEY is required when AI_LLM=gemini")
-        self._key = settings.gemini_api_key
+        self._keys = api_keys(settings)
         self._model = settings.gemini_model
         self._fast = settings.gemini_fast_model
         self._embedding_model = settings.gemini_embedding_model
@@ -85,8 +102,26 @@ class GeminiLLM:
     def model(self) -> str:
         return self._model
 
-    def _headers(self) -> dict[str, str]:
-        return {"x-goog-api-key": self._key, "content-type": "application/json"}
+    def _headers(self, key: str | None = None) -> dict[str, str]:
+        return {"x-goog-api-key": key or self._keys[0], "content-type": "application/json"}
+
+    def _demote(self, key: str) -> None:
+        """A rejected key (401/403) goes to the back so later calls start with the working one."""
+        if len(self._keys) > 1 and self._keys[0] == key:
+            self._keys.append(self._keys.pop(0))
+
+    async def _send(self, url: str, body: dict[str, Any]) -> httpx.Response:
+        """One POST, moving on to the backup key when a key is rate limited, out of quota or rejected."""
+        res: httpx.Response | None = None
+        for i, key in enumerate(list(self._keys)):
+            res = await self._client.post(url, headers=self._headers(key), json=body)
+            if not key_failed(res) or i == len(self._keys) - 1:
+                return res
+            log.warning("gemini key #%d answered %s; trying the backup key", i + 1, res.status_code)
+            if key_rejected(res):
+                self._demote(key)
+        assert res is not None
+        return res
 
     def _body(self, system: str, messages: list[dict[str, Any]], effort: Effort, extra: dict[str, Any] | None = None):
         config = {**_thinking(effort), **(extra or {})}
@@ -175,7 +210,7 @@ class GeminiLLM:
             target = url.replace(f"/models/{models[0]}:", f"/models/{model}:") if model else url
             for attempt in range(2):
                 try:
-                    res = await self._client.post(target, headers=self._headers(), json=body)
+                    res = await self._send(target, body)
                 except httpx.HTTPError as error:
                     raise LLMError("UPSTREAM_UNAVAILABLE", 503, repr(error)) from error
                 if res.status_code not in (429, 503) or "PerDay" in res.text or attempt == 1:
@@ -204,24 +239,38 @@ class GeminiLLM:
         last: dict[str, Any] = {}
         models = self._chain(self._fast if fast else self._model)
         try:
+            done = False
             for k, model in enumerate(models):
                 url = f"{BASE}/models/{model}:streamGenerateContent?alt=sse"
-                async with self._client.stream(
-                    "POST", url, headers=self._headers(), json=self._body(system, messages, effort)
-                ) as res:
-                    if res.status_code >= 400:
-                        text = (await res.aread()).decode(errors="ignore")
-                        if res.status_code in (429, 503) and k < len(models) - 1:
-                            continue  # quota or overload on this model: try the next one
-                        raise self._map_status(res.status_code, text)
-                    async for line in res.aiter_lines():
-                        if not line.startswith("data:"):
-                            continue
-                        data = json.loads(line[5:])
-                        last = data
-                        text = self._text(data)
-                        if text:
-                            yield text
+                keys = list(self._keys)
+                for i, key in enumerate(keys):
+                    async with self._client.stream(
+                        "POST", url, headers=self._headers(key), json=self._body(system, messages, effort)
+                    ) as res:
+                        if res.status_code >= 400:
+                            text = (await res.aread()).decode(errors="ignore")
+                            failed = res.status_code in KEY_FALLBACK_STATUSES or (
+                                res.status_code == 400 and "API_KEY_INVALID" in text
+                            )
+                            if failed and i < len(keys) - 1:
+                                log.warning("gemini key #%d answered %s; trying the backup key", i + 1, res.status_code)
+                                if res.status_code != 429:
+                                    self._demote(key)
+                                continue  # same model, backup key
+                            if res.status_code in (429, 503) and k < len(models) - 1:
+                                break  # quota or overload on this model: try the next one
+                            raise self._map_status(res.status_code, text)
+                        async for line in res.aiter_lines():
+                            if not line.startswith("data:"):
+                                continue
+                            data = json.loads(line[5:])
+                            last = data
+                            text = self._text(data)
+                            if text:
+                                yield text
+                        done = True
+                        break
+                if done:
                     break
         except httpx.HTTPError as error:
             raise LLMError("UPSTREAM_UNAVAILABLE", 503, repr(error)) from error

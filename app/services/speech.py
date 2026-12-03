@@ -13,6 +13,7 @@ import httpx
 
 from app import usage_log
 from app.config import Settings
+from app.gemini import api_keys, key_failed
 from app.llm import LLMError
 from app.schemas import SpeechRequest, SpeechResult
 
@@ -43,7 +44,8 @@ def _clean(text: str) -> str:
 
 
 async def synthesize(settings: Settings, client: httpx.AsyncClient | None, req: SpeechRequest) -> SpeechResult:
-    if settings.ai_llm != "gemini" or not settings.gemini_api_key:
+    keys = api_keys(settings)
+    if settings.ai_llm != "gemini" or not keys:
         return SpeechResult(
             media_type="audio/wav", data=base64.b64encode(silent_wav()).decode(), simulated=True, model="mock"
         )
@@ -59,13 +61,20 @@ async def synthesize(settings: Settings, client: httpx.AsyncClient | None, req: 
     try:
         # Each TTS model has its own free-tier quota: fall through them on rate limits/errors.
         for model in [m.strip() for m in settings.gemini_tts_models.split(",") if m.strip()]:
-            try:
-                res = await http.post(
-                    f"{BASE}/models/{model}:generateContent",
-                    headers={"x-goog-api-key": settings.gemini_api_key, "content-type": "application/json"},
-                    json=body,
-                )
-            except httpx.HTTPError:
+            res = None
+            for i, key in enumerate(keys):  # backup key on 401/403/429
+                try:
+                    res = await http.post(
+                        f"{BASE}/models/{model}:generateContent",
+                        headers={"x-goog-api-key": key, "content-type": "application/json"},
+                        json=body,
+                    )
+                except httpx.HTTPError:
+                    res = None
+                    break
+                if not key_failed(res) or i == len(keys) - 1:
+                    break
+            if res is None:
                 last = "UPSTREAM_UNAVAILABLE"
                 continue
             if res.status_code >= 400:

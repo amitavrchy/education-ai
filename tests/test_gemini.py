@@ -62,3 +62,25 @@ async def test_all_models_out_of_quota_reports_daily_quota():
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.mark.anyio
+async def test_backup_key_is_used_when_the_primary_key_is_out_of_quota():
+    keys: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        keys.append(request.headers["x-goog-api-key"])
+        return DAILY if request.headers["x-goog-api-key"] == "primary" else ok("from backup")
+
+    settings = Settings(
+        ai_llm="gemini",
+        gemini_api_key="primary",
+        gemini_backup_api_key="backup",
+        ai_service_key="x" * 32,
+        gemini_model="main",
+        gemini_fast_model="lite",
+        gemini_fallback_models="spare",
+    )
+    g = GeminiLLM(settings, httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    assert (await ask(g)).answer == "from backup"
+    assert keys == ["primary", "backup"]
