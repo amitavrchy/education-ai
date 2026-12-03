@@ -88,7 +88,8 @@ jobs:
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s\n' "$GHCR_TOKEN" | ssh ec2 "bash /opt/shikkhaai/deploy/deploy.sh ai '${{ github.sha }}' '${{ github.actor }}'"
-      - name: Smoke test
-        run: curl -fsS -m 15 --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null "http://${{ secrets.EC2_HOST }}/ai/health"
+      - name: Smoke test (through Caddy on the host)
+        # Checked over SSH: the public check also depends on the AWS security group (ports 80/443).
+        run: ssh ec2 "curl -fsS -m 15 --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null -w 'HTTP %{http_code}\n' http://localhost/ai/health"
       - if: always()
         run: rm -f ~/.ssh/deploy_key
